@@ -254,9 +254,12 @@ def list_all(long_: "bool" = False):
                 _last_seen_cell(balena_worker),
             ]
             if long_:
-                projects = device["properties"].get("authorized_projects") or []
+                projects = device["properties"].get("authorized_projects")
                 row.append(device["properties"].get("machine_name") or "--")
-                row.append(", ".join(projects) if projects else "public")
+                # An empty list blocks everyone. Only a missing one is public.
+                row.append(
+                    "public" if projects is None else ", ".join(projects) or "nobody"
+                )
                 row.append(device["properties"].get("contact_email") or "--")
                 row.append(device["properties"].get("local_egress") or "--")
             table.add_row(*row)
@@ -278,10 +281,16 @@ def show(device: "str"):
 @click.option("--application-credential-id")
 @click.option("--application-credential-secret")
 @click.option(
+    "--authorized-project",
+    multiple=True,
+    metavar="PROJECT",
+    help="Project (name or ID) allowed to reserve the device. Repeat for multiple.",
+)
+@click.option(
     "--authorized-projects",
     help=(
-        "A list of Chameleon projects (names or IDs) that will be allowed to reserve "
-        "and use the device. Specify as a comma-separated list."
+        "Deprecated, use --authorized-project. Replaces all authorized projects with "
+        "a comma-separated list."
     ),
 )
 @click.option(
@@ -312,6 +321,7 @@ def set(
     contact_email: "str" = None,
     application_credential_id: "str" = None,
     application_credential_secret: "str" = None,
+    authorized_project: "tuple[str, ...]" = (),
     authorized_projects: "str" = None,
     authorized_projects_reason: "str" = None,
     local_egress: "str" = None,
@@ -327,6 +337,12 @@ def set(
                 f"Cannot both set and unset --{prop.replace('_', '-')}"
             )
 
+    if authorized_project and (authorized_projects or "authorized_projects" in unset):
+        raise click.UsageError(
+            "Cannot combine --authorized-project with --authorized-projects or "
+            "--unset authorized_projects"
+        )
+
     with doni_error_handler("failed to fetch device"):
         doni = doni_client()
         uuid = resolve_device(doni, device)
@@ -340,6 +356,10 @@ def set(
         if application_credential_secret:
             patch.append(
                 patch_to("application_credential_secret", application_credential_secret)
+            )
+        if authorized_project:
+            patch.append(
+                add_to_list(doni, uuid, "authorized_projects", authorized_project)
             )
         if authorized_projects:
             patch.append(
@@ -358,21 +378,46 @@ def set(
         print_device(doni.patch(f"/v1/hardware/{uuid}/", json=patch).json())
 
 
-@device.command(cls=BaseCommand, short_help="remove device profiles")
+@device.command(
+    cls=BaseCommand, short_help="remove device profiles or authorized projects"
+)
 @click.argument("device")
 @click.option(
     "--device-profile",
     "device_profiles",
     multiple=True,
-    required=True,
     metavar="PROFILE",
     help="Device profile to remove. Repeat for multiple.",
 )
-def unset(device: "str", device_profiles: "tuple[str, ...]"):
+@click.option(
+    "--authorized-project",
+    multiple=True,
+    metavar="PROJECT",
+    help=(
+        "Project that may no longer reserve the device. Repeat for multiple. If none "
+        "are left, nobody can reserve it."
+    ),
+)
+def unset(
+    device: "str",
+    device_profiles: "tuple[str, ...]" = (),
+    authorized_project: "tuple[str, ...]" = (),
+):
+    if not device_profiles and not authorized_project:
+        raise click.UsageError("Specify what to unset")
+
     with doni_error_handler("failed to update device"):
         doni = doni_client()
         uuid = resolve_device(doni, device)
-        patch = [remove_from_list(doni, uuid, "device_profiles", device_profiles)]
+        patch = []
+        if device_profiles:
+            patch.append(
+                remove_from_list(doni, uuid, "device_profiles", device_profiles)
+            )
+        if authorized_project:
+            patch.append(
+                remove_from_list(doni, uuid, "authorized_projects", authorized_project)
+            )
         print_device(doni.patch(f"/v1/hardware/{uuid}/", json=patch).json())
 
 
