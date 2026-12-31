@@ -144,10 +144,16 @@ def test_device_list_long_shows_extra_columns():
             if k != "authorized_projects"
         },
     }
+    blocked = {
+        **FAKE_DEVICE,
+        "name": "iot-rpi4-blocked",
+        "uuid": "33333333-3333-3333-3333-333333333333",
+        "properties": {**FAKE_DEVICE["properties"], "authorized_projects": []},
+    }
 
     mock_adapter = MagicMock()
     mock_adapter.get.return_value.json.return_value = {
-        "hardware": [restricted, public],
+        "hardware": [restricted, public, blocked],
     }
 
     runner = CliRunner()
@@ -163,6 +169,7 @@ def test_device_list_long_shows_extra_columns():
         assert "proj-a" in result.output
         assert "proj-b" in result.output
         assert "public" in result.output
+        assert "nobody" in result.output
         assert "test@example.com" in result.output
         assert "allowed" in result.output
 
@@ -397,10 +404,13 @@ def test_device_set_rejects_set_and_unset_of_same_property():
 
 
 def edit_device(*args):
-    """Run a command on a device that has two profiles."""
+    """Run a command on a device that has two profiles and one project."""
     adapter = MagicMock()
     adapter.get.return_value.json.return_value = {
-        "properties": {"device_profiles": ["pi_sensehat", "pi_gpio"]}
+        "properties": {
+            "device_profiles": ["pi_sensehat", "pi_gpio"],
+            "authorized_projects": ["proj-a"],
+        }
     }
     adapter.patch.return_value.json.return_value = FAKE_DEVICE
     with patch("chi_edge.cli.doni_client", return_value=adapter):
@@ -441,6 +451,41 @@ def test_device_unset_rejects_unknown_profile():
     result, sent = edit_device("unset", uuid, "--device-profile", "pi_gpoi")
     assert result.exit_code != 0
     assert "pi_gpoi is not set on" in result.output
+    sent.assert_not_called()
+
+
+def test_device_set_adds_authorized_project():
+    uuid = FAKE_DEVICE["uuid"]
+    result, sent = edit_device("set", uuid, "--authorized-project", "proj-b")
+    assert result.exit_code == 0, result.output
+    assert sent.call_args.kwargs["json"] == [
+        {
+            "op": "add",
+            "path": "/properties/authorized_projects",
+            "value": ["proj-a", "proj-b"],
+        }
+    ]
+
+
+def test_device_unset_last_project_does_not_make_device_public():
+    uuid = FAKE_DEVICE["uuid"]
+    result, sent = edit_device("unset", uuid, "--authorized-project", "proj-a")
+    assert result.exit_code == 0, result.output
+    assert sent.call_args.kwargs["json"] == [
+        {"op": "add", "path": "/properties/authorized_projects", "value": []}
+    ]
+
+
+def test_device_set_rejects_adding_project_and_making_public():
+    result, sent = edit_device(
+        "set",
+        FAKE_DEVICE["uuid"],
+        "--authorized-project",
+        "proj-b",
+        "--unset",
+        "authorized_projects",
+    )
+    assert result.exit_code != 0
     sent.assert_not_called()
 
 

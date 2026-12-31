@@ -56,9 +56,35 @@ Write the baked image to your device's storage (microSD or eMMC) using [balenaEt
 | `chi-edge device list` | List your registered devices |
 | `chi-edge device show <name>` | Show device details and health |
 | `chi-edge device set <name>` | Update device configuration |
-| `chi-edge device unset <name>` | Remove device profiles |
+| `chi-edge device unset <name>` | Remove device profiles or authorized projects |
 | `chi-edge device delete <name>` | Remove a device |
 | `chi-edge device sync <name>` | Force device re-sync |
+
+### Access
+
+Anyone on CHI@Edge can reserve a new device. To limit it to your project:
+
+```
+chi-edge device set my-device --authorized-project my-project
+```
+
+To let another project use it too:
+
+```
+chi-edge device set my-device --authorized-project other-project
+```
+
+To stop letting them:
+
+```
+chi-edge device unset my-device --authorized-project other-project
+```
+
+To open it to everyone again:
+
+```
+chi-edge device set my-device --unset authorized_projects
+```
 
 ### Peripherals
 
