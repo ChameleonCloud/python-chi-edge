@@ -396,33 +396,52 @@ def test_device_set_rejects_set_and_unset_of_same_property():
         mock_adapter.patch.assert_not_called()
 
 
-def test_device_set_device_profiles_sends_list():
-    mock_adapter = MagicMock()
-    mock_adapter.patch.return_value.json.return_value = FAKE_DEVICE
+def edit_device(*args):
+    """Run a command on a device that has two profiles."""
+    adapter = MagicMock()
+    adapter.get.return_value.json.return_value = {
+        "properties": {"device_profiles": ["pi_sensehat", "pi_gpio"]}
+    }
+    adapter.patch.return_value.json.return_value = FAKE_DEVICE
+    with patch("chi_edge.cli.doni_client", return_value=adapter):
+        result = CliRunner().invoke(cli, ["device", *args])
+    return result, adapter.patch
 
-    runner = CliRunner()
-    with patch("chi_edge.cli.doni_client", return_value=mock_adapter):
-        result = runner.invoke(
-            cli,
-            [
-                "device",
-                "set",
-                FAKE_DEVICE["uuid"],
-                "--device-profiles",
-                "raspberrypi_camera, nvidia_gpu",
-            ],
-        )
-        assert result.exit_code == 0, result.output
-        mock_adapter.patch.assert_called_once_with(
-            f"/v1/hardware/{FAKE_DEVICE['uuid']}/",
-            json=[
-                {
-                    "op": "add",
-                    "path": "/properties/device_profiles",
-                    "value": ["raspberrypi_camera", "nvidia_gpu"],
-                },
-            ],
-        )
+
+def test_device_set_adds_profiles():
+    uuid = FAKE_DEVICE["uuid"]
+    result, sent = edit_device(
+        "set", uuid, "--device-profile", "pi_gpio", "--device-profile", "pi_libcamera"
+    )
+    assert result.exit_code == 0, result.output
+    assert sent.call_args.kwargs["json"] == [
+        {
+            "op": "add",
+            "path": "/properties/device_profiles",
+            "value": ["pi_sensehat", "pi_gpio", "pi_libcamera"],
+        }
+    ]
+
+
+def test_device_unset_removes_only_named_profile():
+    uuid = FAKE_DEVICE["uuid"]
+    result, sent = edit_device("unset", uuid, "--device-profile", "pi_gpio")
+    assert result.exit_code == 0, result.output
+    assert sent.call_args.kwargs["json"] == [
+        {
+            "op": "add",
+            "path": "/properties/device_profiles",
+            "value": ["pi_sensehat"],
+        }
+    ]
+
+
+def test_device_unset_rejects_unknown_profile():
+    uuid = FAKE_DEVICE["uuid"]
+    result, sent = edit_device("unset", uuid, "--device-profile", "pi_gpoi")
+    assert result.exit_code != 0
+    assert "pi_gpoi is not set on" in result.output
+    sent.assert_not_called()
 
 
 def test_device_register_with_device_profiles():
@@ -448,7 +467,7 @@ def test_device_register_with_device_profiles():
                 "cred-id",
                 "--application-credential-secret",
                 "cred-secret",
-                "--device-profiles",
+                "--device-profile",
                 "raspberrypi_camera",
             ],
         )

@@ -55,9 +55,32 @@ Write the baked image to your device's storage (microSD or eMMC) using [balenaEt
 |---------|-------------|
 | `chi-edge device list` | List your registered devices |
 | `chi-edge device show <name>` | Show device details and health |
-| `chi-edge device set` | Update device configuration |
+| `chi-edge device set <name>` | Update device configuration |
+| `chi-edge device unset <name>` | Remove device profiles |
 | `chi-edge device delete <name>` | Remove a device |
 | `chi-edge device sync <name>` | Force device re-sync |
+
+### Peripherals
+
+If you attach a peripheral, add its [device profiles](https://chameleoncloud.gitbook.io/chi-edge/device-enrollment/peripherals-and-device-profiles) so users can find and reserve your device. For a Sense HAT:
+
+```
+chi-edge device set my-device --device-profile pi_sensehat
+```
+
+A Camera Module 3 needs two:
+
+```
+chi-edge device set my-device --device-profile pi_libcamera --device-profile pi_camera3
+```
+
+Before unplugging the camera, remove its profiles:
+
+```
+chi-edge device unset my-device --device-profile pi_libcamera --device-profile pi_camera3
+```
+
+Then wait for existing reservations to end.
 
 ## Configuration
 
