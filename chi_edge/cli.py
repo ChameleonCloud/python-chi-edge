@@ -73,10 +73,6 @@ def device():
     pass
 
 
-def split_comma_list(value: "str") -> "list[str]":
-    return [item.strip() for item in value.split(",") if item.strip()]
-
-
 @device.command(cls=BaseCommand, short_help="register a new device")
 @click.argument("device_name")
 @click.option(
@@ -104,10 +100,11 @@ def split_comma_list(value: "str") -> "list[str]":
     help="the secret component of the application credential.",
 )
 @click.option(
-    "--device-profiles",
-    default=None,
-    metavar="PROFILES",
-    help="Device profiles for peripherals, as a comma-separated list.",
+    "--device-profile",
+    "device_profiles",
+    multiple=True,
+    metavar="PROFILE",
+    help="Device profile for an attached peripheral. Repeat for multiple.",
 )
 def register(
     device_name: "str",
@@ -115,7 +112,7 @@ def register(
     contact_email: "str" = None,
     application_credential_id: "str" = None,
     application_credential_secret: "str" = None,
-    device_profiles: "str" = None,
+    device_profiles: "tuple[str, ...]" = (),
 ):
     """Register a device on the CHI@Edge testbed as DEVICE_NAME.
 
@@ -199,8 +196,8 @@ def register(
             "contact_email": contact_email,
             "machine_name": machine_name,
         }
-        if device_profiles is not None:
-            properties["device_profiles"] = split_comma_list(device_profiles)
+        if device_profiles:
+            properties["device_profiles"] = list(device_profiles)
 
         device = (
             doni_client(conn)
@@ -298,10 +295,11 @@ def show(device: "str"):
     type=click.Choice(LOCAL_EGRESS),
 )
 @click.option(
-    "--device-profiles",
-    default=None,
-    metavar="PROFILES",
-    help="Device profiles for peripherals, as a comma-separated list.",
+    "--device-profile",
+    "device_profiles",
+    multiple=True,
+    metavar="PROFILE",
+    help="Device profile to add. Repeat for multiple.",
 )
 @click.option(
     "--unset",
@@ -317,7 +315,7 @@ def set(
     authorized_projects: "str" = None,
     authorized_projects_reason: "str" = None,
     local_egress: "str" = None,
-    device_profiles: "str" = None,
+    device_profiles: "tuple[str, ...]" = (),
     unset: "tuple[str, ...]" = (),
 ):
     def patch_to(prop, value):
@@ -353,10 +351,28 @@ def set(
             )
         if local_egress:
             patch.append(patch_to("local_egress", local_egress))
-        if device_profiles is not None:
-            patch.append(patch_to("device_profiles", split_comma_list(device_profiles)))
+        if device_profiles:
+            patch.append(add_to_list(doni, uuid, "device_profiles", device_profiles))
         for prop in unset:
             patch.append({"op": "remove", "path": f"/properties/{prop}"})
+        print_device(doni.patch(f"/v1/hardware/{uuid}/", json=patch).json())
+
+
+@device.command(cls=BaseCommand, short_help="remove device profiles")
+@click.argument("device")
+@click.option(
+    "--device-profile",
+    "device_profiles",
+    multiple=True,
+    required=True,
+    metavar="PROFILE",
+    help="Device profile to remove. Repeat for multiple.",
+)
+def unset(device: "str", device_profiles: "tuple[str, ...]"):
+    with doni_error_handler("failed to update device"):
+        doni = doni_client()
+        uuid = resolve_device(doni, device)
+        patch = [remove_from_list(doni, uuid, "device_profiles", device_profiles)]
         print_device(doni.patch(f"/v1/hardware/{uuid}/", json=patch).json())
 
 
@@ -572,6 +588,26 @@ def doni_error_handler(default_message):
         except Exception:
             message = http_err.message
         raise click.ClickException(message)
+
+
+def get_list(doni_client, uuid: "str", prop: "str") -> "list[str]":
+    device = doni_client.get(f"/v1/hardware/{uuid}/").json()
+    return device["properties"].get(prop, [])
+
+
+def add_to_list(doni_client, uuid: "str", prop: "str", values: "tuple[str, ...]"):
+    current = get_list(doni_client, uuid, prop)
+    combined = list(dict.fromkeys([*current, *values]))
+    return {"op": "add", "path": f"/properties/{prop}", "value": combined}
+
+
+def remove_from_list(doni_client, uuid: "str", prop: "str", values: "tuple[str, ...]"):
+    current = get_list(doni_client, uuid, prop)
+    for value in values:
+        if value not in current:
+            raise click.ClickException(f"{value} is not set on this device")
+    remaining = [v for v in current if v not in values]
+    return {"op": "add", "path": f"/properties/{prop}", "value": remaining}
 
 
 def resolve_device(doni_client, device_ref: "str"):
